@@ -131,16 +131,32 @@ function Show-CpLauncher {
     $repairGame = {
         param([string]$Id)
         $entry = (Get-CpManifest -Root $root).games[$Id]
-        if (-not (Test-Path -LiteralPath $entry.isoPath)) {
-            Show-CpInfo -Title 'Necesitamos el disco' -Message "Para reparar «$((Get-CpGame $Id).name)» necesitamos su archivo .iso. Indicanos dónde está." -Owner $form
-            if (-not (& $locateIso $Id)) { return }
-            $entry = (Get-CpManifest -Root $root).games[$Id]
+        $download = $false
+        if (-not ($entry.isoPath -and (Test-Path -LiteralPath $entry.isoPath))) {
+            $name = (Get-CpGame $Id).name
+            $download = Show-CpConfirm -Title 'Necesitamos el disco' -Message "Para reparar «$name» necesitamos su disco (.iso). Podemos descargarlo de Internet Archive ($(Format-CpSize ([long](Get-CpGame $Id).iso.size))) o podés indicarnos dónde lo tenés." -Yes 'Descargarlo' -No 'Buscar el archivo…' -Owner $form
+            if (-not $download) {
+                if (-not (& $locateIso $Id)) { return }
+                $entry = (Get-CpManifest -Root $root).games[$Id]
+            }
         }
-        $sync = Invoke-CpWithProgress -Title "Reparando «$((Get-CpGame $Id).name)»…" -Owner $form -Arguments @{ id = $Id; iso = $entry.isoPath; root = $root } -Script {
+        $sync = Invoke-CpWithProgress -Title "Reparando «$((Get-CpGame $Id).name)»…" -Owner $form -Cancellable:$download -Arguments @{ id = $Id; iso = $entry.isoPath; root = $root; download = $download } -Script {
             param($sync, $a)
-            Install-CpGame -Id $a.id -IsoPath $a.iso -Root $a.root -Repair -Cancel $sync -OnProgress { param($p, $m) $sync.Percent = $p; $sync.Message = $m }
+            $iso = $a.iso
+            try {
+                if ($a.download) {
+                    $iso = Save-CpIsoDownload -Id $a.id -Folder (Get-CpDownloadFolder $a.root) -Cancel $sync -OnProgress { param($p, $m) $sync.Percent = [int]($p / 2); $sync.Message = $m }
+                }
+                Install-CpGame -Id $a.id -IsoPath $iso -Root $a.root -Repair -Cancel $sync -OnProgress {
+                    param($p, $m) $sync.Percent = $(if ($a.download) { 50 + [int]($p / 2) } else { $p }); $sync.Message = $m
+                }
+            } finally {
+                # Todo el contenido se copia: el disco descargado ya no hace falta.
+                if ($a.download -and $iso) { Remove-CpDownloadedIso -Root $a.root -Path $iso }
+            }
         }
-        if ($sync.Error) { [void](Show-CpError $sync.Error $form) } else { Show-CpInfo -Title 'Reparación terminada' -Message 'El programa se reparó correctamente. Tus películas no se modificaron.' -Owner $form }
+        if ($sync.Cancel) { Show-CpInfo -Title 'Reparación cancelada' -Message 'Se canceló la reparación. Si el programa no abre, usá «Reparar» de nuevo.' -Owner $form }
+        elseif ($sync.Error) { [void](Show-CpError $sync.Error $form) } else { Show-CpInfo -Title 'Reparación terminada' -Message 'El programa se reparó correctamente. Tus películas no se modificaron.' -Owner $form }
         & $refresh
     }
 

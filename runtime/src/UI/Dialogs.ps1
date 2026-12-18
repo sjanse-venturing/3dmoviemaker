@@ -119,6 +119,7 @@ function Start-CpBackground {
             Import-Module (Join-Path $core 'CreadorPeliculas.Core.psm1')
             Import-Module (Join-Path $core 'CreadorPeliculas.Sync.psm1')
             Import-Module (Join-Path $core 'CreadorPeliculas.Steam.psm1')
+            Import-Module (Join-Path $core 'CreadorPeliculas.Download.psm1')
             Import-CpStrings $strings
             if ($logFile) { Initialize-CpLog (Split-Path -Parent $logFile) }
             $sync.Result = & ([scriptblock]::Create($body)) $sync $arguments
@@ -139,8 +140,8 @@ function Stop-CpBackground {
 
 function Invoke-CpWithProgress {
     <# Ventanita modal de progreso para tareas cortas (reparar, copia de seguridad...). Devuelve $Sync. #>
-    param([string]$Title, [scriptblock]$Script, $Arguments, $Owner = $null, [switch]$Marquee)
-    $f = New-CpForm -Title 'Creador de Películas 3D' -Width 460 -Height 140
+    param([string]$Title, [scriptblock]$Script, $Arguments, $Owner = $null, [switch]$Marquee, [switch]$Cancellable)
+    $f = New-CpForm -Title 'Creador de Películas 3D' -Width 460 -Height $(if ($Cancellable) { 190 } else { 140 })
     $f.ControlBox = $false
     $l = New-CpLabel -Text $Title -X 20 -Y 18 -Width 420
     $bar = New-Object System.Windows.Forms.ProgressBar
@@ -149,6 +150,11 @@ function Invoke-CpWithProgress {
     $sub = New-CpLabel -Text '' -X 20 -Y 84 -Width 420 -Font $global:CpTheme.FontSmall -Color $global:CpTheme.Muted
     $f.Controls.AddRange(@($l, $bar, $sub))
     $sync = Start-CpBackground -Script $Script -Arguments $Arguments
+    if ($Cancellable) {
+        $bc = New-CpButton -Text 'Cancelar' -Width 120; $bc.Location = New-Object System.Drawing.Point(320, 112)
+        $bc.Add_Click({ $sync.Cancel = $true; $bc.Enabled = $false; $sub.Text = 'Cancelando…' }.GetNewClosure())
+        $f.Controls.Add($bc)
+    }
     $timer = New-Object System.Windows.Forms.Timer; $timer.Interval = 150
     $timer.Add_Tick({
         if (-not $Marquee) { $bar.Value = [Math]::Max(0, [Math]::Min(100, [int]$sync.Percent)) }; $sub.Text = $sync.Message

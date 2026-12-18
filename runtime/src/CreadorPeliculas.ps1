@@ -23,6 +23,7 @@ try {
     Import-Module (Join-Path $here 'Core\CreadorPeliculas.Core.psm1') -Force
     Import-Module (Join-Path $here 'Core\CreadorPeliculas.Sync.psm1') -Force
     Import-Module (Join-Path $here 'Core\CreadorPeliculas.Steam.psm1') -Force
+    Import-Module (Join-Path $here 'Core\CreadorPeliculas.Download.psm1') -Force
     . (Join-Path $here 'UI\Theme.ps1')
     . (Join-Path $here 'UI\Dialogs.ps1')
     . (Join-Path $here 'UI\Sync.ps1')

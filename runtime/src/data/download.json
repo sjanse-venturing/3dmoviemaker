@@ -1,0 +1,9 @@
+{
+  "source": "Internet Archive",
+  "page": "https://archive.org/details/ms3dmm01e01",
+  "baseUrl": "https://archive.org/download/ms3dmm01e01/",
+  "folder": "discos",
+  "timeoutSeconds": 30,
+  "retries": 5,
+  "notes": "Descarga del disco desde Internet Archive (el mismo .iso de games.json: mismo tamaño y SHA-1; en archive.org se llama iso.downloadFile). Se reanuda con Range si se corta. La variable CP3D_DOWNLOAD_URL reemplaza baseUrl (para pruebas)."
+}

@@ -12,7 +12,9 @@
         "file": "MS3DMM01E01.ISO",
         "size": 346884096,
         "keyFile": "3DMOVIE\\3DMOVIE.EXE",
-        "label": "MS3DMM01E01"
+        "label": "MS3DMM01E01",
+        "sha1": "e30c4250e2aa8bded753d8fca262e2372a28298d",
+        "downloadFile": "MS3DMM01E01.iso"
       },
       "layout": [
         {

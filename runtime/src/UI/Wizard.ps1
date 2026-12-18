@@ -10,6 +10,7 @@ function Show-CpWizard {
     $catalog = @(Get-CpCatalog)
     $state = @{
         page = 0; found = @(); zips = @(); sync = $null; results = @(); installed = $false; cancelled = $false
+        source = $(if ($Config.isoSource -eq 'local') { 'local' } else { 'download' })
         isoFolder = $(if ($Config.isoFolder) { $Config.isoFolder } else { Get-CpDefaultIsoFolder })
         root = $(if ($Config.installRoot) { $Config.installRoot } else { Get-CpDefaultInstallRoot })
         scale = [int]$Config.scale; desktop = [bool]$Config.desktopShortcuts
@@ -48,23 +49,30 @@ function Show-CpWizard {
     $p0.Controls.Add($lvReq)
     $lblReq = New-CpLabel -Text '' -X 24 -Y 280 -Width 728 -Height 60
     $p0.Controls.Add($lblReq)
-    $p0.Controls.Add((New-CpLabel -Text 'Vas a necesitar la imagen del CD (.iso), por ejemplo MS3DMM01E01.ISO. No se modifica.' -X 24 -Y 350 -Width 728 -Color $global:CpTheme.Muted))
+    $p0.Controls.Add((New-CpLabel -Text 'No hace falta tener el CD: el asistente descarga su imagen (.iso) de Internet Archive (necesitás conexión a Internet). Si ya tenés el archivo .iso, por ejemplo MS3DMM01E01.ISO, también podés usarlo.' -X 24 -Y 350 -Width 728 -Height 44 -Color $global:CpTheme.Muted))
 
-    # ---- Página 1: ubicación de las ISOs ----------------------------------
+    # ---- Página 1: de dónde sale el disco -----------------------------------
+    # Plan A: descargarlo de Internet Archive. Plan B: buscarlo en una carpeta (.iso o un .zip).
     $p1 = New-Page
-    $p1.Controls.Add((New-CpLabel -Text '¿Dónde está el disco del programa?' -X 24 -Y 12 -Font $global:CpTheme.FontBig))
-    $p1.Controls.Add((New-CpLabel -Text 'Elegí la carpeta que contiene el archivo .iso (o un .zip que lo contenga).' -X 24 -Y 44 -Width 728))
+    $p1.Controls.Add((New-CpLabel -Text '¿De dónde sacamos el disco del programa?' -X 24 -Y 12 -Font $global:CpTheme.FontBig))
+    $rbDownload = New-Object System.Windows.Forms.RadioButton
+    $rbDownload.Text = 'Descargarlo de Internet Archive (recomendado)'; $rbDownload.Font = $global:CpTheme.FontBold
+    $rbDownload.Location = New-Object System.Drawing.Point(24, 48); $rbDownload.Width = 728
+    $lblDownload = New-CpLabel -Text ("Descargamos la imagen del CD ({0}) desde archive.org/details/ms3dmm01e01 y verificamos que llegue completa. Se borra al terminar la instalación. Necesitás conexión a Internet." -f (Format-CpSize (Get-CpDownloadBytes))) -X 44 -Y 76 -Width 708 -Height 40 -Color $global:CpTheme.Muted
+    $rbLocal = New-Object System.Windows.Forms.RadioButton
+    $rbLocal.Text = 'Ya lo tengo en esta computadora (archivo .iso o un .zip que lo contenga)'; $rbLocal.Font = $global:CpTheme.FontBold
+    $rbLocal.Location = New-Object System.Drawing.Point(24, 122); $rbLocal.Width = 728
     $txtIso = New-Object System.Windows.Forms.TextBox
-    $txtIso.Location = New-Object System.Drawing.Point(24, 76); $txtIso.Width = 470
-    $btnIsoBrowse = New-CpButton -Text 'Examinar…' -Width 110; $btnIsoBrowse.Location = New-Object System.Drawing.Point(502, 72)
-    $btnIsoScan = New-CpButton -Text 'Buscar' -Width 130; $btnIsoScan.Location = New-Object System.Drawing.Point(620, 72)
+    $txtIso.Location = New-Object System.Drawing.Point(44, 156); $txtIso.Width = 450
+    $btnIsoBrowse = New-CpButton -Text 'Examinar…' -Width 110; $btnIsoBrowse.Location = New-Object System.Drawing.Point(502, 152)
+    $btnIsoScan = New-CpButton -Text 'Buscar' -Width 130; $btnIsoScan.Location = New-Object System.Drawing.Point(620, 152)
     $lvIso = New-Object System.Windows.Forms.ListView
     $lvIso.View = 'Details'; $lvIso.FullRowSelect = $true
-    $lvIso.Location = New-Object System.Drawing.Point(24, 116); $lvIso.Size = New-Object System.Drawing.Size(728, 230)
-    [void]$lvIso.Columns.Add('Juego', 260); [void]$lvIso.Columns.Add('Estado', 120); [void]$lvIso.Columns.Add('Archivo', 340)
-    $lblIso = New-CpLabel -Text '' -X 24 -Y 352 -Width 560 -Height 44
+    $lvIso.Location = New-Object System.Drawing.Point(44, 192); $lvIso.Size = New-Object System.Drawing.Size(708, 154)
+    [void]$lvIso.Columns.Add('Juego', 250); [void]$lvIso.Columns.Add('Estado', 120); [void]$lvIso.Columns.Add('Archivo', 330)
+    $lblIso = New-CpLabel -Text '' -X 44 -Y 352 -Width 540 -Height 44
     $btnZip = New-CpButton -Text 'Extraer el ZIP…' -Width 160; $btnZip.Location = New-Object System.Drawing.Point(592, 356); $btnZip.Visible = $false
-    $p1.Controls.AddRange(@($txtIso, $btnIsoBrowse, $btnIsoScan, $lvIso, $lblIso, $btnZip))
+    $p1.Controls.AddRange(@($rbDownload, $lblDownload, $rbLocal, $txtIso, $btnIsoBrowse, $btnIsoScan, $lvIso, $lblIso, $btnZip))
 
     # ---- Página 2: elegir juegos --------------------------------------------
     $p2 = New-Page
@@ -85,7 +93,8 @@ function Show-CpWizard {
     $txtRoot.Location = New-Object System.Drawing.Point(24, 52); $txtRoot.Width = 590
     $btnRoot = New-CpButton -Text 'Examinar…' -Width 130; $btnRoot.Location = New-Object System.Drawing.Point(622, 48)
     $p3.Controls.Add((New-CpLabel -Text 'No hace falta ser administrador. Usá una ruta corta y sin caracteres especiales.' -X 24 -Y 84 -Width 728 -Color $global:CpTheme.Muted))
-    $p3.Controls.Add((New-CpLabel -Text 'Se copia todo el contenido del CD: después no necesitás el .iso.' -X 24 -Y 108 -Width 728 -Color $global:CpTheme.Muted))
+    $lblCopy = New-CpLabel -Text '' -X 24 -Y 108 -Width 728 -Color $global:CpTheme.Muted
+    $p3.Controls.Add($lblCopy)
     $lblSpace = New-CpLabel -Text '' -X 24 -Y 140 -Width 728 -Font $global:CpTheme.FontBold
     $p3.Controls.Add((New-CpLabel -Text '¿Cómo se llama quien va a hacer películas?' -X 24 -Y 196 -Width 728 -Font $global:CpTheme.FontBold))
     $txtPlayer = New-Object System.Windows.Forms.TextBox
@@ -157,7 +166,7 @@ function Show-CpWizard {
     # ---- Lógica ---------------------------------------------------------------
     $refreshSpace = {
         $ids = @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id })
-        $need = Get-CpRequiredBytes -GameIds $ids
+        $need = Get-CpRequiredBytes -GameIds $ids -Download:($state.source -eq 'download')
         $free = $null
         try { $free = (New-Object IO.DriveInfo([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($txtRoot.Text)))).AvailableFreeSpace } catch { }
         $lblSpace.Text = 'Espacio necesario: ' + (Format-CpSize $need) + $(if ($null -ne $free) { '   —   Libre: ' + (Format-CpSize $free) } else { '' })
@@ -195,17 +204,28 @@ function Show-CpWizard {
         } finally { $form.Cursor = 'Default' }
     }
 
+    $applySource = {
+        $local = $rbLocal.Checked
+        $state.source = $(if ($local) { 'local' } else { 'download' })
+        foreach ($c in @($txtIso, $btnIsoBrowse, $btnIsoScan, $lvIso, $btnZip)) { $c.Enabled = $local }
+        $lblIso.Visible = $local
+        if ($local -and $lvIso.Items.Count -eq 0 -and $txtIso.Text) { & $scanIsos }
+    }
+
     $fillGames = {
         $lvGames.Items.Clear()
+        $dl = ($state.source -eq 'download')
         foreach ($g in $catalog) {
-            $iso = $state.found | Where-Object { $_.GameId -eq $g.id -and $_.Status -eq 'ok' } | Select-Object -First 1
+            $iso = $null
+            if (-not $dl) { $iso = $state.found | Where-Object { $_.GameId -eq $g.id -and $_.Status -eq 'ok' } | Select-Object -First 1 }
             $it = New-Object System.Windows.Forms.ListViewItem($g.name)
             [void]$it.SubItems.Add($g.age)
-            [void]$it.SubItems.Add($(if ($iso) { $iso.Name } else { 'No se encontró el disco' }))
-            $it.Tag = @{ id = $g.id; iso = $(if ($iso) { $iso.Path } else { $null }) }
-            if (-not $iso) { $it.ForeColor = [System.Drawing.Color]::Gray }
+            [void]$it.SubItems.Add($(if ($dl) { 'Se descarga (' + (Format-CpSize ([long]$g.iso.size)) + ')' } elseif ($iso) { $iso.Name } else { 'No se encontró el disco' }))
+            $it.Tag = @{ id = $g.id; iso = $(if ($iso) { $iso.Path } else { $null }); download = $dl }
+            $available = $dl -or [bool]$iso
+            if (-not $available) { $it.ForeColor = [System.Drawing.Color]::Gray }
             [void]$lvGames.Items.Add($it)
-            $it.Checked = [bool]$iso -and ($Preselect.Count -eq 0 -or $Preselect -contains $g.id)
+            $it.Checked = $available -and ($Preselect.Count -eq 0 -or $Preselect -contains $g.id)
         }
     }
 
@@ -233,10 +253,19 @@ function Show-CpWizard {
                 $lblReq.Text = $(if ($blocking) { 'Hay un requisito que no se cumple. Revisá el detalle y volvé a abrir el instalador.' } else { 'Todo en orden. Presioná «Siguiente».' })
                 $lblReq.ForeColor = $(if ($blocking) { $global:CpTheme.Bad } else { $global:CpTheme.Ok })
             }
-            1 { $btnNext.Enabled = $true; if (-not $txtIso.Text) { $txtIso.Text = $state.isoFolder }; if ($lvIso.Items.Count -eq 0 -and $txtIso.Text) { & $scanIsos } }
-            2 { & $fillGames; $lblGames.Text = 'Lo que aparece en gris no tiene su disco en la carpeta elegida.' }
+            1 {
+                $btnNext.Enabled = $true
+                if (-not $txtIso.Text) { $txtIso.Text = $state.isoFolder }
+                $rbDownload.Checked = ($state.source -eq 'download'); $rbLocal.Checked = ($state.source -eq 'local')
+                & $applySource
+            }
+            2 {
+                & $fillGames
+                $lblGames.Text = $(if ($state.source -eq 'download') { 'El disco se descarga solo si está marcado.' } else { 'Lo que aparece en gris no tiene su disco en la carpeta elegida.' })
+            }
             3 {
                 if (-not $txtRoot.Text) { $txtRoot.Text = $state.root }
+                $lblCopy.Text = $(if ($state.source -eq 'download') { 'Se copia todo el contenido del CD; el disco descargado se borra al terminar.' } else { 'Se copia todo el contenido del CD: después no necesitás el .iso.' })
                 if (-not $txtPlayer.Text) { $txtPlayer.Text = $state.player }
                 & $refreshSpace
             }
@@ -247,11 +276,15 @@ function Show-CpWizard {
             }
             5 {
                 $sel = @($lvGames.CheckedItems | ForEach-Object { $_.Text })
+                $ids = @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id })
+                $dl = ($state.source -eq 'download')
+                $discs = $(if ($dl) { "Se descarga de Internet Archive ($(Format-CpSize (Get-CpDownloadBytes -GameIds $ids))). Puede tardar según tu conexión." } else { "Desde «$($state.isoFolder)»" })
                 $scaleText = ($scaleOptions | Where-Object { $_.v -eq $state.scale }).t
                 $txtSummary.Text = (@(
                     "Se instala:"
                 ) + ($sel | ForEach-Object { "   • $_" }) + @(
                     '',
+                    "Disco:  $discs",
                     "Carpeta de instalación:  $($state.root)",
                     "Jugador (carpeta de películas):  $($state.player)",
                     "Pantalla:  $scaleText",
@@ -259,7 +292,7 @@ function Show-CpWizard {
                     "Agregar a Steam:  $(if ($state.steam) { 'Sí' } else { 'No' })",
                     "Abrir películas .3MM con doble clic:  $(if ($state.assoc) { 'Sí' } else { 'No' })",
                     '',
-                    "Espacio necesario aproximado:  $(Format-CpSize (Get-CpRequiredBytes -GameIds @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id })))"
+                    "Espacio necesario aproximado:  $(Format-CpSize (Get-CpRequiredBytes -GameIds $ids -Download:$dl))"
                 )) -join "`r`n"
             }
         }
@@ -268,7 +301,8 @@ function Show-CpWizard {
     $validatePage = {
         switch ($state.page) {
             1 {
-                if (-not @($state.found | Where-Object { $_.Status -eq 'ok' }).Count) {
+                & $applySource
+                if ($state.source -eq 'local' -and -not @($state.found | Where-Object { $_.Status -eq 'ok' }).Count) {
                     [void](Show-CpError (Get-CpErrorInfo (New-CpError '3DM-ISO-001' @{ path = $txtIso.Text })) $form); return $false
                 }
             }
@@ -279,7 +313,7 @@ function Show-CpWizard {
                 $name = $txtPlayer.Text.Trim()
                 if (-not (Test-CpPlayerName $name)) { [void](Show-CpError (Get-CpErrorInfo (New-CpError '3DM-CFG-002' @{ name = $name })) $form); return $false }
                 $state.player = $name
-                $need = Get-CpRequiredBytes -GameIds @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id })
+                $need = Get-CpRequiredBytes -GameIds @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id }) -Download:($state.source -eq 'download')
                 try { $state.root = Test-CpInstallRoot -Path $txtRoot.Text -RequiredBytes $need; $txtRoot.Text = $state.root }
                 catch { [void](Show-CpError $_ $form); return $false }
             }
@@ -294,13 +328,13 @@ function Show-CpWizard {
     }
 
     $startInstall = {
-        $games = @($lvGames.CheckedItems | ForEach-Object { @{ id = $_.Tag.id; iso = $_.Tag.iso } })
-        $Config.installRoot = $state.root; $Config.isoFolder = $state.isoFolder; $Config.player = $state.player; $Config.fileAssociation = $state.assoc
+        $games = @($lvGames.CheckedItems | ForEach-Object { @{ id = $_.Tag.id; iso = $_.Tag.iso; download = [bool]$_.Tag.download } })
+        $Config.installRoot = $state.root; $Config.isoFolder = $state.isoFolder; $Config.isoSource = $state.source; $Config.player = $state.player; $Config.fileAssociation = $state.assoc
         $Config.scale = $state.scale; $Config.desktopShortcuts = $state.desktop
         if ($state.hasSteam) { $Config.steamShortcuts = $state.steam }
         Save-CpConfig $Config
         Initialize-CpLog (Join-Path $state.root 'logs')
-        Write-CpLog Info ("Instalación: {0} juego(s) en {1}, jugador {2}" -f $games.Count, $state.root, $state.player)
+        Write-CpLog Info ("Instalación: {0} juego(s) en {1}, jugador {2}, disco: {3}" -f $games.Count, $state.root, $state.player, $state.source)
         $lstLog.Items.Clear()
         & $showPage 6
         $state.sync = Start-CpBackground -Arguments @{ root = $state.root; games = $games; desktop = $state.desktop; assoc = $state.assoc } -Script {
@@ -313,10 +347,19 @@ function Show-CpWizard {
                 $name = (Get-CpGame $g.id).name
                 if ($sync.Cancel) { $results += @{ id = $g.id; ok = $false; msg = 'Cancelado' }; continue }
                 [void]$sync.Lines.Add("Instalando $name…")
+                $iso = $g.iso
                 try {
-                    $base = 100 * $i / $n
-                    Install-CpGame -Id $g.id -IsoPath $g.iso -Root $a.root -Cancel $sync -OnProgress {
-                        param($p, $m) $sync.Percent = [int]($base + $p / $n); $sync.Message = $m
+                    # Con descarga, la mitad de la barra es la descarga y la otra mitad la copia.
+                    $base = 100 * $i / $n; $share = $(if ($g.download) { 2 } else { 1 })
+                    if ($g.download) {
+                        [void]$sync.Lines.Add('Descargando el disco de Internet Archive…')
+                        $iso = Save-CpIsoDownload -Id $g.id -Folder (Get-CpDownloadFolder $a.root) -Cancel $sync -OnProgress {
+                            param($p, $m) $sync.Percent = [int]($base + $p / (2 * $n)); $sync.Message = $m
+                        }
+                        $base += 50 / $n
+                    }
+                    Install-CpGame -Id $g.id -IsoPath $iso -Root $a.root -Cancel $sync -OnProgress {
+                        param($p, $m) $sync.Percent = [int]($base + $p / ($share * $n)); $sync.Message = $m
                     }
                     New-CpShortcuts -Id $g.id -Root $a.root -Desktop $a.desktop
                     if ($a.assoc) { Set-CpFileAssociation -Id $g.id -Root $a.root -Enabled $true }
@@ -328,6 +371,9 @@ function Show-CpWizard {
                     $info = Get-CpErrorInfo $_
                     $results += @{ id = $g.id; ok = $false; msg = $info.Message; info = $info }
                     [void]$sync.Lines.Add("✗ ${name}: $($info.Message)")
+                } finally {
+                    # Todo el contenido se copia: el disco descargado ya no hace falta (Reparar lo vuelve a descargar).
+                    if ($g.download -and $iso) { Remove-CpDownloadedIso -Root $a.root -Path $iso }
                 }
                 $i++
             }
@@ -393,9 +439,10 @@ function Show-CpWizard {
     $lvGames.Add_ItemCheck({
         param($sender, $e)
         $it = $lvGames.Items[$e.Index]
-        if ($e.NewValue -eq 'Checked' -and -not $it.Tag.iso) { $e.NewValue = 'Unchecked' }
+        if ($e.NewValue -eq 'Checked' -and -not $it.Tag.iso -and -not $it.Tag.download) { $e.NewValue = 'Unchecked' }
     })
-    $btnAll.Add_Click({ foreach ($it in $lvGames.Items) { if ($it.Tag.iso) { $it.Checked = $true } } })
+    $btnAll.Add_Click({ foreach ($it in $lvGames.Items) { if ($it.Tag.iso -or $it.Tag.download) { $it.Checked = $true } } })
+    $rbLocal.Add_CheckedChanged({ & $applySource })
     $btnNone.Add_Click({ foreach ($it in $lvGames.Items) { $it.Checked = $false } })
     $btnRoot.Add_Click({
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -414,7 +461,7 @@ function Show-CpWizard {
     })
     $btnCancel.Add_Click({
         if ($state.page -eq 6) {
-            if ($state.sync -and -not $state.sync.Done -and (Show-CpConfirm -Title '¿Cancelar la instalación?' -Message 'Se deshará la instalación que se está copiando.' -Yes 'Cancelar instalación' -No 'Seguir' -Owner $form)) {
+            if ($state.sync -and -not $state.sync.Done -and (Show-CpConfirm -Title '¿Cancelar la instalación?' -Message 'Se deshará la instalación (o la descarga) en curso.' -Yes 'Cancelar instalación' -No 'Seguir' -Owner $form)) {
                 $state.sync.Cancel = $true; $state.cancelled = $true; $lblInst.Text = 'Cancelando…'
             }
             return

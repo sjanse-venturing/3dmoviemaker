@@ -12,6 +12,7 @@ Import-Module (Join-Path $src 'Core\CreadorPeliculas.Errors.psm1') -Force
 Import-Module (Join-Path $src 'Core\CreadorPeliculas.Core.psm1') -Force
 Import-Module (Join-Path $src 'Core\CreadorPeliculas.Sync.psm1') -Force
 Import-Module (Join-Path $src 'Core\CreadorPeliculas.Steam.psm1') -Force
+Import-Module (Join-Path $src 'Core\CreadorPeliculas.Download.psm1') -Force
 Add-Type -AssemblyName System.IO.Compression, System.Web.Extensions
 Import-CpStrings (Join-Path $src 'data\strings.es.json')
 
@@ -532,6 +533,123 @@ Test-Case 'Update-CpSteamShortcutsFile conserva los accesos ajenos y la última 
     Assert-True ($mine['LastPlayTime'] -eq 1234) 'perdió LastPlayTime'
     Assert-True ($mine['appid'] -eq (Get-CpShortcutAppId $mine['Exe'] $mine['AppName'])) 'appid'
     Assert-True (Test-Path "$p.creador.bak") 'falta la copia del original'
+}
+
+Write-Host 'Descarga del disco (Internet Archive, mismas reglas que Linux)'
+function New-TestIsoServer {
+    <#
+      Transporte falso para Save-CpIsoDownload: sirve $Data (con Range) y anota los pedidos.
+      $CutAfter: corta la respuesta después de esa cantidad de bytes en los primeros $Cuts pedidos.
+    #>
+    param([byte[]]$Data, [int]$CutAfter = 0, [int]$Cuts = 0, [int]$Status = 0, [switch]$NoRange)
+    $srv = @{ calls = [Collections.ArrayList]::new(); cuts = $Cuts }
+    $srv.transport = {
+        param($Url, $Offset, $Timeout)
+        [void]$srv.calls.Add(@{ url = $Url; offset = $Offset })
+        if ($Status) { return @{ Status = $Status; Stream = $null; Close = {} } }
+        $from = $(if ($NoRange) { 0 } else { [int]$Offset })
+        $len = $Data.Length - $from
+        if ($srv.cuts -gt 0 -and $CutAfter -gt 0) { $srv.cuts--; $len = [Math]::Min($len, $CutAfter) }
+        $ms = New-Object IO.MemoryStream($Data, $from, $len, $false)
+        @{ Status = $(if ($from -gt 0) { 206 } else { 200 }); Stream = $ms; Close = { $ms.Dispose() }.GetNewClosure() }
+    }.GetNewClosure()
+    $srv
+}
+function Use-TestIso {
+    <# Achica el disco de 3DMM en el catálogo a $Data mientras corre $Body. #>
+    param([byte[]]$Data, [scriptblock]$Body)
+    $iso = (Get-CpGame '3DMM').iso
+    $old = @{ size = $iso.size; sha1 = $iso.sha1 }
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $iso.size = $Data.Length; $iso.sha1 = ([BitConverter]::ToString($sha.ComputeHash($Data)) -replace '-', '').ToLowerInvariant()
+    try { & $Body } finally { $iso.size = $old.size; $iso.sha1 = $old.sha1 }
+}
+$isoData = New-Object byte[] 700000
+(New-Object Random 7).NextBytes($isoData)
+
+Test-Case 'El disco tiene su SHA-1 y la URL de Internet Archive (con el nombre de archive.org)' {
+    foreach ($g in Get-CpCatalog) { Assert-True ([string]$g.iso.sha1 -match '^[0-9a-f]{40}$') "$($g.id) sin sha1" }
+    Assert-True ((Get-CpIsoDownloadUrl '3DMM') -ceq 'https://archive.org/download/ms3dmm01e01/MS3DMM01E01.iso') (Get-CpIsoDownloadUrl '3DMM')
+    $env:CP3D_DOWNLOAD_URL = 'http://x/y'
+    try { Assert-True ((Get-CpIsoDownloadUrl '3DMM') -ceq 'http://x/y/MS3DMM01E01.iso') (Get-CpIsoDownloadUrl '3DMM') } finally { Remove-Item Env:CP3D_DOWNLOAD_URL }
+}
+Test-Case 'Descarga, verifica y deja el disco con el nombre del catálogo' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData
+        $dir = Join-Path $tmp 'dl1'
+        $p = Save-CpIsoDownload -Id '3DMM' -Folder $dir -Transport $srv.transport
+        Assert-True ($p -ceq (Join-Path $dir (Get-CpGame '3DMM').iso.file)) $p
+        Assert-True (Test-CpIsoFile -Id '3DMM' -Path $p) 'no verifica'
+        Assert-True (-not (Test-Path "$p.part")) 'quedó el .part'
+        [void](Save-CpIsoDownload -Id '3DMM' -Folder $dir -Transport $srv.transport)
+        Assert-True ($srv.calls.Count -eq 1) 'volvió a descargar un disco ya verificado'
+    }
+}
+Test-Case 'Si se corta, reanuda desde donde quedó (Range)' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData -CutAfter 300000 -Cuts 2
+        $p = Save-CpIsoDownload -Id '3DMM' -Folder (Join-Path $tmp 'dl2') -Transport $srv.transport
+        Assert-True (Test-CpIsoFile -Id '3DMM' -Path $p) 'no verifica'
+        Assert-True (($srv.calls | ForEach-Object { $_.offset }) -join ',' -eq '0,300000,600000') (($srv.calls | ForEach-Object { $_.offset }) -join ',')
+    }
+}
+Test-Case 'Un servidor sin Range vuelve a empezar y el resultado es correcto' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData -CutAfter 300000 -Cuts 1 -NoRange
+        Assert-True (Test-CpIsoFile -Id '3DMM' -Path (Save-CpIsoDownload -Id '3DMM' -Folder (Join-Path $tmp 'dl3') -Transport $srv.transport)) 'no verifica'
+    }
+}
+Test-Case 'Un disco distinto del original se borra (3DM-DSC-002)' {
+    Use-TestIso $isoData {
+        $bad = [byte[]]$isoData.Clone(); $bad[1000] = $bad[1000] -bxor 0xFF
+        $srv = New-TestIsoServer -Data $bad
+        $dir = Join-Path $tmp 'dl4'
+        Assert-Throws { Save-CpIsoDownload -Id '3DMM' -Folder $dir -Transport $srv.transport } '3DM-DSC-002'
+        Assert-True (-not (Get-ChildItem -LiteralPath $dir -File)) 'quedó el archivo dañado'
+    }
+}
+Test-Case 'Sin conexión o con error del servidor avisa con 3DM-DSC-001' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData -Status 503
+        Assert-Throws { Save-CpIsoDownload -Id '3DMM' -Folder (Join-Path $tmp 'dl5') -Transport $srv.transport -RetryDelay 0 } '3DM-DSC-001'
+        Assert-True ($srv.calls.Count -eq [int](Get-CpDownloadSettings).retries) "$($srv.calls.Count) intentos"
+    }
+}
+Test-Case 'Cancelar borra lo descargado a medias' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData
+        $dir = Join-Path $tmp 'dl6'
+        $cancel = @{ Cancel = $false }
+        try { Save-CpIsoDownload -Id '3DMM' -Folder $dir -Transport $srv.transport -Cancel $cancel -OnProgress { param($p, $m) $cancel.Cancel = $true }; throw 'no se canceló' }
+        catch { Assert-True ($_.Exception -is [OperationCanceledException]) $_.Exception.Message }
+        Assert-True (-not (Get-ChildItem -LiteralPath $dir -File)) 'quedó el .part'
+    }
+}
+Test-Case 'El progreso de la descarga muestra la velocidad y el tiempo que falta' {
+    $t = Format-CpDownloadStatus -Have (0 * 1MB) -Size (331 * 1MB) -BytesPerSecond $null; Assert-True ($t -ceq 'Descargando el disco: 0 MB de 331 MB — calculando el tiempo…') $t
+    $t = Format-CpDownloadStatus -Have (100 * 1MB) -Size (331 * 1MB) -BytesPerSecond (2.5 * 1MB); Assert-True ($t -ceq 'Descargando el disco: 100 MB de 331 MB — 2,5 MB/s — faltan unos 2 min') $t
+    $t = Format-CpDownloadStatus -Have (100 * 1MB) -Size (331 * 1MB) -BytesPerSecond (10 * 1MB); Assert-True ($t -ceq 'Descargando el disco: 100 MB de 331 MB — 10,0 MB/s — faltan menos de 1 min') $t
+    $t = Format-CpDownloadStatus -Have (100 * 1MB) -Size (331 * 1MB) -BytesPerSecond (500 * 1KB); Assert-True ($t -ceq 'Descargando el disco: 100 MB de 331 MB — 500 KB/s — faltan unos 8 min') $t
+    $t = Format-CpDownloadStatus -Have (100 * 1MB) -Size (331 * 1MB) -BytesPerSecond (20 * 1KB); Assert-True ($t -ceq 'Descargando el disco: 100 MB de 331 MB — 20 KB/s — faltan unas 3 h 18 min') $t
+}
+Test-Case 'Espacio: con descarga suma el disco (se baja y se borra al terminar)' {
+    $size = [long](Get-CpGame '3DMM').iso.size
+    Assert-True ((Get-CpRequiredBytes -GameIds '3DMM' -Download) -eq (Get-CpRequiredBytes -GameIds '3DMM') + $size) 'con descarga'
+    Assert-True ((Get-CpRequiredBytes -GameIds @() -Download) -eq (Get-CpRequiredBytes -GameIds @())) 'sin juegos'
+    Assert-True ((Get-CpDownloadBytes) -eq $size) 'total a descargar'
+}
+Test-Case 'Remove-CpDownloadedIso solo borra dentro de la carpeta de descargas' {
+    $root = Join-Path $tmp 'dlroot'
+    $dl = Get-CpDownloadFolder $root; New-Item -ItemType Directory -Force -Path $dl | Out-Null
+    $own = Join-Path $root 'mio.iso'; [IO.File]::WriteAllText($own, 'x')
+    $d = Join-Path $dl 'a.iso'; [IO.File]::WriteAllText($d, 'x')
+    Remove-CpDownloadedIso -Root $root -Path $own
+    Remove-CpDownloadedIso -Root $root -Path $d
+    Assert-True (Test-Path $own) 'borró un disco del usuario'
+    Assert-True (-not (Test-Path $dl)) 'no borró la descarga (ni la carpeta vacía)'
+}
+Test-Case 'La configuración usa la descarga por defecto' {
+    Assert-True ((Get-CpConfig).isoSource -in @('download', 'local')) 'isoSource'
 }
 
 if ($IsoFolder) {

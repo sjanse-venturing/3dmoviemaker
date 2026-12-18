@@ -93,9 +93,10 @@ function Get-CpConfig {
     if (-not $cfg) {
         $cfg = [ordered]@{ installRoot = $null; isoFolder = $null; scale = 0; desktopShortcuts = $true }
     }
-    foreach ($k in @('installRoot', 'isoFolder', 'scale', 'desktopShortcuts', 'steamShortcuts', 'player', 'fileAssociation', 'sync', 'newerCopy')) {
+    foreach ($k in @('installRoot', 'isoFolder', 'isoSource', 'scale', 'desktopShortcuts', 'steamShortcuts', 'player', 'fileAssociation', 'sync', 'newerCopy')) {
         if (-not $cfg.Contains($k)) { $cfg[$k] = $null }
     }
+    if ($cfg.isoSource -notin @('download', 'local')) { $cfg.isoSource = 'download' }
     if ($null -eq $cfg.scale) { $cfg.scale = 0 }
     if ($null -eq $cfg.desktopShortcuts) { $cfg.desktopShortcuts = $true }
     if ($null -eq $cfg.steamShortcuts) { $cfg.steamShortcuts = $true }
@@ -282,10 +283,18 @@ function Format-CpSize {
 }
 
 function Get-CpRequiredBytes {
-    <# Espacio necesario aproximado para instalar los juegos indicados (todo el contenido se copia al disco). #>
-    param([Parameter(Mandatory)][string[]]$GameIds)
-    $total = 0L
-    foreach ($id in $GameIds) { $total += [long](Get-CpGame $id).iso.size }
+    <#
+      Espacio necesario aproximado para instalar los juegos indicados (todo el contenido se copia al disco).
+      Con -Download el disco se baja a la carpeta de instalación y se borra al terminar: hace falta lugar
+      también para el más grande.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$GameIds, [switch]$Download)
+    $total = 0L; $largest = 0L
+    foreach ($id in $GameIds) {
+        $size = [long](Get-CpGame $id).iso.size
+        $total += $size; $largest = [Math]::Max($largest, $size)
+    }
+    if ($Download) { $total += $largest }
     $total + 100MB   # películas del usuario y margen
 }
 

@@ -47,7 +47,8 @@ Comportamientos **originales** verificados (no son errores de la capa): al arras
 ### 0.3 Cómo usarlo
 
 - **Usuario final:** descomprimir `runtime\dist\CreadorPeliculasRuntime-<versión>.zip` y hacer doble clic en `CreadorPeliculas.cmd` (Windows) o ejecutar `creador.sh` (Linux / Steam Deck). Ver `README.md` (en el paquete, `LEEME.txt`).
-- **Desarrollo:** `runtime\native\build.cmd` (Build Tools de VS con C++ x86) y `powershell -File runtime\build.ps1 -IsoFolder <carpeta de la ISO>` (compila, normaliza a UTF-8 con BOM, verifica sintaxis, prueba y empaqueta). La versión sale de `runtime\VERSION`.
+- **Desarrollo:** `runtime\native\build.cmd` (Build Tools de VS con C++ x86) y `powershell -File runtime\build.ps1 -IsoFolder <carpeta de la ISO>` (compila, normaliza a UTF-8 con BOM, verifica sintaxis, prueba, empaqueta y publica). La versión sale de `runtime\VERSION`.
+- **Publicación:** al final del build, `runtime\publish.ps1` (o `publish.py` desde `build.sh`) copia el ZIP y su `.sha256` a `<drive_root>/Juegos/CreadorPeliculasRuntime/` (copia vía `.part`, verifica el SHA-256 y deja solo las últimas `keep_versions`). La carpeta sale de `release.json`; la raíz de Google Drive de cada equipo, de `release.local.json` (ignorado por git; en el Deck, `rclone_remote`). Sin `release.local.json` no se publica; `-SkipPublish` / `--skip-publish` lo saltea.
 - **Diagnóstico:** `CP3D_TRACE=1` registra en `logs\juego-3DMM.log` cada acceso al registro virtual, archivo, ventana, `GetDC`, mouse, MCI y audio. `CP3D_VIEW=1152x864` fuerza el tamaño de la vista. `CP3D_SCALE=1` = ventana original. `CP3D_DPIAWARE=0` desactiva la declaración de DPI. Si el juego se cae, las líneas `FALLO` (módulo+desplazamiento, registros, pila) van al informe de error.
 
 ---
@@ -69,6 +70,7 @@ Comportamientos **originales** verificados (no son errores de la capa): al arras
 13. [Sincronización](#13-sincronización)
 14. [Steam (Windows y Linux) y artwork](#14-steam-windows-y-linux-y-artwork)
 15. [Apéndices](#15-apéndices)
+16. [Descarga del disco (Internet Archive)](#16-descarga-del-disco-internet-archive)
 
 ---
 
@@ -342,3 +344,16 @@ $env:CP3D_TRACE = '1'; & "$env:LOCALAPPDATA\CreadorPeliculas\CreadorPeliculas.cm
 ### 15.2 Límite de MCI medido
 
 `mciSendString("open \"<ruta>\" type avivideo")` en un proceso de 32 bits: 100–127 caracteres → 0; 128, 129, 140, 200 → 304.
+
+## 16. Descarga del disco (Internet Archive)
+
+> 1.1.0. `src/Core/CreadorPeliculas.Download.psm1` (Windows) y `linux/creador/download.py` (Linux), con las mismas reglas en `src/data/download.json`. Igual que la descarga de Trampolín Runtime.
+
+- **Origen:** el ítem [`ms3dmm01e01`](https://archive.org/details/ms3dmm01e01) de Internet Archive tiene la ISO suelta, con el mismo tamaño (346 884 096 bytes) y SHA-1 (`e30c4250…298d`) que la imagen validada (§1.1). En archive.org se llama `MS3DMM01E01.iso` (extensión en minúsculas, y las URL de archive.org distinguen mayúsculas: `.ISO` da 404), así que `games.json` guarda `iso.downloadFile` además de `iso.file` y `iso.sha1`. La URL es `baseUrl` + `downloadFile` codificado; archive.org redirige a uno de sus servidores, que acepta `Range`. El archivo descargado se guarda con el nombre del catálogo (`MS3DMM01E01.ISO`).
+- **Asistente:** la página 1 pasa a ser «¿De dónde sacamos el disco?» con dos opciones: **Descargarlo de Internet Archive** (recomendada y marcada de entrada) y **Ya lo tengo en esta computadora** (la búsqueda en una carpeta y la extracción del ZIP de siempre, como plan B). La elección se guarda en la configuración (`isoSource`: `download` | `local`).
+- **Instalación:** primero se descarga el disco a `<instalación>\discos` (mitad de la barra) y después se instala como siempre (la otra mitad). Como todo el contenido se copia, el disco se borra al terminar, salga bien o mal. El espacio necesario (`Get-CpRequiredBytes -Download` / `required_bytes(ids, download=True)`) suma el disco mientras dura la descarga.
+- **Descarga:** a `<archivo>.part`, en bloques de 256 KB. Si la conexión se corta (o el servidor devuelve un error) se reintenta pidiendo `Range: bytes=<lo que ya hay>-`, con espera creciente (2, 4, 6… s, máximo 10); un servidor que responde 200 en vez de 206 hace empezar de cero. Tras `retries` (5) intentos seguidos sin avanzar: `3DM-DSC-001`, y el `.part` queda para seguir la próxima vez. Al terminar se compara el tamaño y el SHA-1; si no coinciden (o llegan más bytes de la cuenta): `3DM-DSC-002` y se borra. Solo entonces se renombra al nombre final, así que un `.iso` en `discos` siempre está verificado (y no se vuelve a bajar). Cancelar borra el `.part`.
+- **Progreso:** cada 250 ms, «Descargando el disco: 120 MB de 331 MB — 2,4 MB/s — faltan unos 2 min» (`Format-CpDownloadStatus` / `status_text`, mismo texto en los dos sistemas). La velocidad es la de los últimos 5 s (ventana deslizante, se reinicia tras cada corte o reintento) y hasta tener 1 s de muestras dice «calculando el tiempo…». Debajo de 1 MB/s se muestra en KB/s; el tiempo, en «menos de 1 min», minutos o «h mm min».
+- **Reparar:** si el disco ya no está (por ejemplo, porque se descargó y se borró), pregunta **Descargarlo** / **Buscar el archivo…**; la descarga se puede cancelar.
+- **Variables:** `CP3D_DOWNLOAD_URL` reemplaza `baseUrl` (pruebas).
+- **Pruebas:** `Run-Tests.ps1` y `test_linux.py`, con un transporte falso, prueban: SHA-1 y URL (con el nombre de archive.org), el texto de velocidad y tiempo, descarga y verificación (y que no se repita), reanudar con Range, servidor sin Range, disco distinto del original (`3DM-DSC-002`), error del servidor (`3DM-DSC-001` tras `retries` intentos), cancelar, el espacio necesario y que solo se borren discos de la carpeta de descargas.

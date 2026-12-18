@@ -9,15 +9,15 @@ Mejoras respecto de 1996:
 - **Steam**: se agrega como juego «no de Steam», con portada y logo hechos con las imágenes del propio CD, para abrirlo desde Big Picture, **Steam Link** o el **Steam Deck** (secciones 3 y 5).
 - **Doble clic en una película `.3MM`** la abre (opcional).
 
-Necesitás el CD original como imagen `.iso` (por ejemplo `MS3DMM01E01.ISO`). La imagen no se modifica.
+No hace falta tener el CD: el asistente descarga su imagen de [Internet Archive](https://archive.org/details/ms3dmm01e01) y verifica que sea idéntica al original. Si ya tenés la imagen `.iso` (por ejemplo `MS3DMM01E01.ISO`), también podés usarla; no se modifica.
 
 ---
 
 ## 1. Qué necesitás
 
 - Windows 10 u 11 de 64 bits, **o** un Steam Deck (ver la sección 5 para el Steam Deck).
-- La imagen del CD (`.iso`).
-- Espacio libre: unos **450 MB** (el contenido completo del CD se copia a la computadora, así que después no hace falta el `.iso`).
+- **Conexión a Internet** para que el asistente descargue la imagen del CD (347 MB) desde [Internet Archive](https://archive.org/details/ms3dmm01e01). Si ya tenés el `.iso`, podés usarlo sin descargar nada.
+- Espacio libre: unos **450 MB** (el contenido completo del CD se copia a la computadora, así que después no hace falta el `.iso`), más unos **350 MB** mientras se descarga la imagen (se borra al terminar).
 - **No** hace falta ser administrador ni instalar nada más.
 
 ## 2. Instalar
@@ -26,11 +26,11 @@ Necesitás el CD original como imagen `.iso` (por ejemplo `MS3DMM01E01.ISO`). La
 2. Hacé **doble clic en `CreadorPeliculas.cmd`**.
 3. Seguí el asistente:
    1. **Bienvenida**: revisa que la computadora sea compatible. Si todo está en verde, presioná *Siguiente*.
-   2. **¿Dónde está el disco?**: elegí la carpeta con el `.iso` y presioná *Buscar*.
+   2. **¿De dónde sacamos el disco?**: dejá marcado **Descargarlo de Internet Archive** (recomendado). Si ya tenés el `.iso`, elegí **Ya lo tengo en esta computadora**, indicá la carpeta y presioná *Buscar*; si está dentro de un `.zip`, usá *Extraer el ZIP…*.
    3. **Confirmá qué instalar**.
    4. **¿Dónde instalarlo?**: dejá la carpeta sugerida o elegí otra con una **ruta corta y sin caracteres especiales** (por ejemplo, `C:\CreadorPeliculas`). Escribí también el **nombre de quien va a hacer películas**: las películas se guardan en una carpeta con ese nombre. Usá el mismo nombre en todos tus equipos.
    5. **Pantalla**: *Pantalla completa, ajustada* (recomendado), *al doble exacto* o *Ventana de 640×480* (como en 1996). Si tenés Steam, podés marcar **Agregar también a Steam**. Podés marcar también **Abrir las películas (.3MM) con doble clic**.
-   6. **Resumen** → *Instalar*.
+   6. **Resumen** → *Instalar*. Si elegiste descargarlo, la imagen se descarga, se verifica (que sea idéntica al original), se instala y se borra; mientras tanto se ve la velocidad y cuánto falta; si la conexión se corta, la descarga sigue desde donde quedó. Según tu conexión puede tardar unos minutos. Podés cancelar en cualquier momento.
 4. Al terminar, presioná **Abrir la biblioteca**.
 
 ## 3. Usarlo
@@ -56,7 +56,7 @@ En **Películas ▾ → Abrir «Mis películas»**. Es la carpeta que el program
 
 En la ventana del programa, el botón **···** ofrece:
 
-- **Reparar**: vuelve a copiar los archivos del CD sin tocar tus películas.
+- **Reparar**: vuelve a copiar los archivos del CD sin tocar tus películas. Si la imagen del CD ya no está (por ejemplo, porque se descargó y se borró al instalar), ofrece descargarla de nuevo o buscarla en la computadora.
 - **Copia de seguridad de las películas**: guarda un `.zip` en *Documentos\Creador de Películas 3D - copias*.
 - **Importar películas…**: trae películas desde un `.zip` (sección 7).
 - **Abrir la carpeta del programa**.
@@ -72,12 +72,12 @@ Abajo hay botones para **Instalar…**, **Películas ▾** (*Abrir «Mis pelícu
 
 - Un Steam Deck (o una computadora con Linux y Steam).
 - **Proton 10.0**, que se instala desde Steam: *Biblioteca* → *Herramientas* (o buscá «Proton 10.0») → *Instalar*.
-- El `.iso` y unos **450 MB** libres.
+- Internet para descargar la imagen del CD (o tu propio `.iso`) y unos **800 MB** libres mientras se instala (después quedan unos 450 MB).
 
 ### Instalar (en el Modo Escritorio)
 
 1. Pasá al **Modo Escritorio**: botón *Steam* → *Apagar* → *Cambiar al escritorio*.
-2. Copiá el `.iso` al Steam Deck (por ejemplo, en *Descargas*) con un pendrive, una tarjeta SD o por la red.
+2. Si vas a usar tu propio `.iso`, copialo al Steam Deck (por ejemplo, en *Descargas*) con un pendrive, una tarjeta SD o por la red. Si no, no hace falta: el asistente lo descarga.
 3. Descomprimí `CreadorPeliculasRuntime-x.y.z.zip` (clic derecho → *Extraer* → *Extraer aquí*).
 4. Entrá en la carpeta y abrí **`creador.sh`** (doble clic → *Ejecutar*). Si en vez de abrirse se muestra el texto del archivo: clic derecho → *Propiedades* → *Permisos* → marcá *Es ejecutable*, o abrí *Konsole* en esa carpeta y escribí `sh creador.sh`.
 5. Seguí el asistente, igual que en Windows. La carpeta sugerida es `/home/deck/CreadorPeliculas`. **Usá el mismo nombre de jugador que en la PC** si vas a sincronizar.
@@ -134,7 +134,8 @@ Al importar, las películas que ya había **se reemplazan**, pero antes se guard
 
 | Problema | Qué hacer |
 |---|---|
-| **«No encontramos el disco»** | Elegí la carpeta que contiene el archivo `.iso`. |
+| **«No encontramos el disco»** | Elegí la carpeta que contiene el archivo `.iso`, o volvé atrás y elegí **Descargarlo de Internet Archive**. |
+| **«No se pudo descargar el disco»** | Revisá la conexión a Internet y volvé a intentar: la descarga sigue desde donde quedó. Si sigue fallando, descargá `MS3DMM01E01.iso` con el navegador desde [archive.org/details/ms3dmm01e01](https://archive.org/details/ms3dmm01e01) y elegí **Ya lo tengo en esta computadora**. |
 | **«El archivo … no parece un disco válido»** | La imagen está dañada o incompleta. Volvé a copiarla. |
 | **«Ruta demasiado larga»** | Los vídeos del programa (de 1996) no se abren desde rutas largas. Usá una carpeta corta, como `C:\CreadorPeliculas`. |
 | **«Carpeta no compatible»** | Usá una carpeta sin símbolos ni letras de otros idiomas. |

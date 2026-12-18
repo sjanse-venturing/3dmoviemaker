@@ -12,7 +12,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import filedialog, ttk
 
-from . import core, errors, proton, steam, sync
+from . import core, download, errors, proton, steam, sync
 from .errors import CpError, Cancelled
 
 PRIMARY = '#5C34A0'      # violeta McZee
@@ -718,6 +718,7 @@ class Wizard:
         self.btn_back = ttk.Button(bar, text='< Atrás', command=self.on_back)
         self.btn_back.pack(side='right', padx=6, pady=10)
         self.iso_var = tk.StringVar(value=cfg.get('isoFolder') or core.default_iso_folder())
+        self.source_var = tk.StringVar(value='local' if cfg.get('isoSource') == 'local' else 'download')
         self.root_var = tk.StringVar(value=cfg.get('installRoot') or core.default_install_root())
         self.scale_var = tk.IntVar(value=int(cfg.get('scale') or 0))
         self.steam_var = tk.BooleanVar(value=bool(cfg.get('steamShortcuts', True)))
@@ -740,6 +741,9 @@ class Wizard:
 
     def iso_for(self, gid):
         return next((i for i in self.found if i.game_id == gid and i.status == 'ok'), None)
+
+    def downloading(self):
+        return self.source_var.get() == 'download'
 
     # ---- páginas ------------------------------------------------------------
 
@@ -768,31 +772,52 @@ class Wizard:
             blocking |= (not c.ok and c.blocking)
         label(self.body, 'Hay un requisito que no se cumple. Revisá el detalle y volvé a abrir el instalador.' if blocking
               else 'Todo en orden. Presioná «Siguiente».', fg=BAD if blocking else OK, wrap=880).pack(anchor='w', pady=14)
-        label(self.body, 'Vas a necesitar la imagen del CD (.iso), por ejemplo MS3DMM01E01.ISO. No se modifica.',
+        label(self.body, 'No hace falta tener el CD: el asistente descarga su imagen (.iso) de Internet Archive (necesitás '
+              'conexión a Internet). Si ya tenés el archivo .iso, por ejemplo MS3DMM01E01.ISO, también podés usarlo.',
               fg=MUTED, wrap=880).pack(anchor='w')
         if blocking:
             self.btn_next.configure(state='disabled')
 
     def page1(self):
-        label(self.body, '¿Dónde está el disco del programa?', font=self.theme.big).pack(anchor='w')
-        label(self.body, 'Elegí la carpeta que contiene el archivo .iso (o un .zip que lo contenga).',
-              wrap=880).pack(anchor='w', pady=(4, 10))
-        row = tk.Frame(self.body, bg=BACK)
+        # Plan A: descargarlo de Internet Archive. Plan B: buscarlo en una carpeta (.iso o un .zip).
+        label(self.body, '¿De dónde sacamos el disco del programa?', font=self.theme.big).pack(anchor='w')
+        ttk.Radiobutton(self.body, text='Descargarlo de Internet Archive (recomendado)', value='download',
+                        variable=self.source_var, command=self.apply_source).pack(anchor='w', pady=(10, 0))
+        label(self.body, 'Descargamos la imagen del CD (%s) desde archive.org/details/ms3dmm01e01 y verificamos que llegue '
+              'completa. Se borra al terminar la instalación. Necesitás conexión a Internet.'
+              % core.format_size(download.total_bytes()), fg=MUTED, wrap=840).pack(anchor='w', padx=(24, 0))
+        ttk.Radiobutton(self.body, text='Ya lo tengo en esta computadora (archivo .iso o un .zip que lo contenga)', value='local',
+                        variable=self.source_var, command=self.apply_source).pack(anchor='w', pady=(12, 6))
+        self.local = tk.Frame(self.body, bg=BACK)
+        self.local.pack(fill='both', expand=True, padx=(24, 0))
+        row = tk.Frame(self.local, bg=BACK)
         row.pack(fill='x')
-        ttk.Entry(row, textvariable=self.iso_var).pack(side='left', fill='x', expand=True, ipady=4)
-        ttk.Button(row, text='Examinar…', command=self.browse_iso).pack(side='left', padx=6)
-        ttk.Button(row, text='Buscar', command=self.scan).pack(side='left')
-        self.tree = ttk.Treeview(self.body, columns=('game', 'status', 'file'), show='headings', height=8)
-        for c, t, w in (('game', 'Juego', 340), ('status', 'Estado', 130), ('file', 'Archivo', 400)):
+        self.local_widgets = [ttk.Entry(row, textvariable=self.iso_var),
+                              ttk.Button(row, text='Examinar…', command=self.browse_iso),
+                              ttk.Button(row, text='Buscar', command=self.scan)]
+        self.local_widgets[0].pack(side='left', fill='x', expand=True, ipady=4)
+        self.local_widgets[1].pack(side='left', padx=6)
+        self.local_widgets[2].pack(side='left')
+        self.tree = ttk.Treeview(self.local, columns=('game', 'status', 'file'), show='headings', height=5)
+        for c, t, w in (('game', 'Juego', 320), ('status', 'Estado', 120), ('file', 'Archivo', 400)):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w)
-        self.tree.pack(fill='both', expand=True, pady=10)
-        bottom = tk.Frame(self.body, bg=BACK)
+        self.tree.pack(fill='both', expand=True, pady=8)
+        bottom = tk.Frame(self.local, bg=BACK)
         bottom.pack(fill='x')
-        self.lbl_iso = label(bottom, '', wrap=640)
+        self.lbl_iso = label(bottom, '', wrap=620)
         self.lbl_iso.pack(side='left', fill='x', expand=True)
         self.btn_zip = ttk.Button(bottom, text='Extraer el ZIP…', command=self.extract_zip)
-        if self.found or self.iso_var.get():
+        self.local_widgets.append(self.btn_zip)
+        self.apply_source()
+
+    def apply_source(self):
+        local = not self.downloading()
+        for w in self.local_widgets:
+            w.state(['!disabled'] if local else ['disabled'])
+        self.tree.state(['!disabled'] if local else ['disabled'])
+        self.lbl_iso.configure(text='' if not local else self.lbl_iso.cget('text'))
+        if local and not self.tree.get_children() and self.iso_var.get():
             self.scan()
 
     def browse_iso(self):
@@ -839,25 +864,28 @@ class Wizard:
         old = {k: v[0].get() for k, v in self.checks.items()}
         self.checks = {}
         installed = {ig.id for ig in core.installed_games(self.cfg.get('installRoot'))}
+        dl = self.downloading()
         for g in core.catalog():
-            iso = self.iso_for(g['id'])
-            default = bool(iso) and (not self.preselect or g['id'] in self.preselect)
-            var = tk.BooleanVar(value=old.get(g['id'], default) and bool(iso))
+            iso = None if dl else self.iso_for(g['id'])
+            available = dl or bool(iso)
+            default = available and (not self.preselect or g['id'] in self.preselect)
+            var = tk.BooleanVar(value=old.get(g['id'], default) and available)
             row = tk.Frame(self.body, bg=BACK)
             row.pack(fill='x', pady=2)
             cb = ttk.Checkbutton(row, variable=var, text='%s  (%s)' % (g['name'], g['age']))
             cb.pack(side='left')
             note = 'ya instalado: se reinstala' if g['id'] in installed else ''
-            label(row, (iso.name if iso else 'No se encontró el disco') + ('   — ' + note if note else ''),
-                  fg=MUTED, font=self.theme.small).pack(side='right')
-            if not iso:
+            disc = 'Se descarga (%s)' % core.format_size(g['iso']['size']) if dl else (iso.name if iso else 'No se encontró el disco')
+            label(row, disc + ('   — ' + note if note else ''), fg=MUTED, font=self.theme.small).pack(side='right')
+            if not available:
                 cb.state(['disabled'])
-            self.checks[g['id']] = (var, iso)
+            self.checks[g['id']] = (var, available)
         row = tk.Frame(self.body, bg=BACK)
         row.pack(fill='x', pady=12)
         ttk.Button(row, text='Todos', command=lambda: [v.set(bool(i)) for v, i in self.checks.values()]).pack(side='left')
         ttk.Button(row, text='Ninguno', command=lambda: [v.set(False) for v, _ in self.checks.values()]).pack(side='left', padx=8)
-        label(row, 'Lo que aparece en gris no tiene su disco en la carpeta elegida.', fg=MUTED).pack(side='left', padx=10)
+        label(row, 'El disco se descarga solo si está marcado.' if dl else
+              'Lo que aparece en gris no tiene su disco en la carpeta elegida.', fg=MUTED).pack(side='left', padx=10)
 
     def page3(self):
         label(self.body, '¿Dónde querés instalarlo?', font=self.theme.big).pack(anchor='w')
@@ -865,7 +893,8 @@ class Wizard:
         row.pack(fill='x', pady=10)
         ttk.Entry(row, textvariable=self.root_var).pack(side='left', fill='x', expand=True, ipady=4)
         ttk.Button(row, text='Examinar…', command=self.browse_root).pack(side='left', padx=6)
-        label(self.body, 'Se copia todo el contenido del CD (después no necesitás el .iso). Si usás una tarjeta SD, '
+        label(self.body, ('Se copia todo el contenido del CD; el disco descargado se borra al terminar. ' if self.downloading() else
+                          'Se copia todo el contenido del CD (después no necesitás el .iso). ') + 'Si usás una tarjeta SD, '
               'tiene que estar formateada por el Steam Deck (ext4).', fg=MUTED, wrap=880).pack(anchor='w')
         self.lbl_space = label(self.body, '', font=self.theme.bold)
         self.lbl_space.pack(anchor='w', pady=16)
@@ -884,7 +913,7 @@ class Wizard:
     def refresh_space(self):
         if not self.lbl_space.winfo_exists():
             return
-        need = core.required_bytes(self.selected())
+        need = core.required_bytes(self.selected(), self.downloading())
         p = os.path.abspath(os.path.expanduser(self.root_var.get() or '~'))
         while p and not os.path.exists(p):
             p = os.path.dirname(p)
@@ -909,13 +938,15 @@ class Wizard:
     def page5(self):
         label(self.body, 'Todo listo para instalar', font=self.theme.big).pack(anchor='w', pady=(0, 8))
         sel = self.selected()
+        disc = ('Se descarga de Internet Archive (%s). Puede tardar según tu conexión.' % core.format_size(download.total_bytes(sel))
+                if self.downloading() else 'Desde «%s»' % self.iso_var.get())
         lines = ['Se instala:'] + ['   • ' + core.game(i)['name'] for i in sel] + [
-            '', 'Carpeta de instalación:  ' + self.root,
+            '', 'Disco:  ' + disc, 'Carpeta de instalación:  ' + self.root,
             'Jugador (carpeta de películas):  ' + self.player_var.get().strip(),
             'Pantalla:  ' + dict(SCALE_OPTIONS)[self.scale_var.get()],
             'Agregar a Steam:  ' + ('Sí' if self.steam_var.get() else 'No'),
             'Capa de compatibilidad:  ' + ((proton.select(self.cfg).name) if proton.select(self.cfg) else '—'),
-            '', 'Espacio necesario aproximado:  ' + core.format_size(core.required_bytes(sel))]
+            '', 'Espacio necesario aproximado:  ' + core.format_size(core.required_bytes(sel, self.downloading()))]
         t = tk.Text(self.body, height=16, relief='solid', borderwidth=1, wrap='word')
         t.insert('1.0', '\n'.join(lines))
         t.configure(state='disabled')
@@ -936,23 +967,34 @@ class Wizard:
         ids = self.selected()
         root = self.root
         player = self.player_var.get().strip()
-        isos = {gid: self.iso_for(gid).path for gid in ids}
+        dl = self.downloading()
+        isos = {gid: None if dl else self.iso_for(gid).path for gid in ids}
 
         def work():
             try:
                 q.put(('msg', 0, 'Copiando el programa…'))
                 core.install_runtime_files(root)
                 for n, gid in enumerate(ids):
+                    iso = isos[gid]
+                    # Con descarga, la mitad de la barra es la descarga y la otra mitad la copia.
+                    share = 0.5 if dl else 1.0
                     try:
-                        core.install_game(gid, isos[gid], root,
-                                          lambda p, t, n=n: q.put(('msg', int((n + p / 100) * 90 / len(ids)), t)), self.cancel,
-                                          player=player)
+                        if dl:
+                            q.put(('log', 'Descargando el disco de Internet Archive…'))
+                            iso = download.download_iso(gid, download.download_folder(root),
+                                                        lambda p, t, n=n: q.put(('msg', int((n + p / 200) * 90 / len(ids)), t)), self.cancel)
+                        core.install_game(gid, iso, root,
+                                          lambda p, t, n=n: q.put(('msg', int((n + 1 - share + p * share / 100) * 90 / len(ids)), t)),
+                                          self.cancel, player=player)
                         q.put(('result', gid, True, 'Instalado'))
                     except Cancelled:
                         q.put(('result', gid, False, 'Cancelado'))
                         break
                     except Exception as e:
                         q.put(('result', gid, False, errors.error_info(e).message))
+                    finally:
+                        if dl and iso:     # se copia todo el contenido: el disco descargado ya no hace falta
+                            download.remove_downloaded(root, iso)
                 q.put(('msg', 92, 'Preparando la capa de compatibilidad (Proton). La primera vez tarda un poco…'))
                 try:
                     proton.ensure_prefix(root, proton.select(self.cfg))
@@ -987,7 +1029,7 @@ class Wizard:
             self.win.after(150, poll)
 
         self.busy = True
-        self.cfg.update({'installRoot': root, 'isoFolder': self.iso_var.get(), 'scale': self.scale_var.get(),
+        self.cfg.update({'installRoot': root, 'isoFolder': self.iso_var.get(), 'isoSource': self.source_var.get(), 'scale': self.scale_var.get(),
                          'steamShortcuts': self.steam_var.get(), 'player': player})
         core.save_config(self.cfg)
         errors.init_log(os.path.join(root, 'logs'))
@@ -1013,7 +1055,7 @@ class Wizard:
     # ---- navegación ---------------------------------------------------------
 
     def validate(self):
-        if self.page == 1 and not [i for i in self.found if i.status == 'ok']:
+        if self.page == 1 and not self.downloading() and not [i for i in self.found if i.status == 'ok']:
             show_error(self.win, self.theme, CpError('3DM-ISO-001', path=self.iso_var.get()))
             return False
         if self.page == 2 and not self.selected():
@@ -1025,7 +1067,7 @@ class Wizard:
                 show_error(self.win, self.theme, CpError('3DM-CFG-002', name=name))
                 return False
             try:
-                self.root = core.test_install_root(self.root_var.get(), core.required_bytes(self.selected()))
+                self.root = core.test_install_root(self.root_var.get(), core.required_bytes(self.selected(), self.downloading()))
                 self.root_var.set(self.root)
             except Exception as e:
                 show_error(self.win, self.theme, e)
@@ -1046,7 +1088,7 @@ class Wizard:
     def on_cancel(self):
         if self.busy:
             if confirm(self.win, self.theme, '¿Cancelar la instalación?',
-                       'Se deshace la instalación que se está copiando.',
+                       'Se deshace la instalación (o la descarga) en curso.',
                        'Cancelar la instalación', 'Seguir'):
                 self.cancel.set()
             return
@@ -1258,15 +1300,31 @@ class Library:
         if not entry:
             return
         name = core.game(gid)['name']
+        fetch = False
         if not os.path.exists(entry.get('isoPath') or ''):
-            show_info(self.win, self.theme, 'Necesitamos el disco',
-                      'Para reparar «%s» necesitamos su archivo .iso. Indicanos dónde está.' % name)
-            if not self.locate_iso(gid):
-                return
-            entry = core.get_manifest(self.root)['games'][gid]
-        _, err = run_with_progress(self.win, self.theme, 'Reparando «%s»…' % name,
-                                   lambda p, c: core.install_game(gid, entry['isoPath'], self.root, p, c, repair=True))
-        if err:
+            fetch = confirm(self.win, self.theme, 'Necesitamos el disco',
+                            'Para reparar «%s» necesitamos su disco (.iso). Podemos descargarlo de Internet Archive (%s) '
+                            'o podés indicarnos dónde lo tenés.' % (name, core.format_size(core.game(gid)['iso']['size'])),
+                            'Descargarlo', 'Buscar el archivo…')
+            if not fetch:
+                if not self.locate_iso(gid):
+                    return
+                entry = core.get_manifest(self.root)['games'][gid]
+
+        def work(p, c):
+            iso = entry.get('isoPath')
+            try:
+                if fetch:
+                    iso = download.download_iso(gid, download.download_folder(self.root), lambda v, t: p(v // 2, t), c)
+                core.install_game(gid, iso, self.root, (lambda v, t: p(50 + v // 2, t)) if fetch else p, c, repair=True)
+            finally:
+                if fetch and iso:
+                    download.remove_downloaded(self.root, iso)
+
+        _, err = run_with_progress(self.win, self.theme, 'Reparando «%s»…' % name, work, cancellable=fetch)
+        if isinstance(err, Cancelled):
+            show_info(self.win, self.theme, 'Reparación cancelada', 'Se canceló la reparación. Si el programa no abre, usá «Reparar» de nuevo.')
+        elif err:
             show_error(self.win, self.theme, err)
         else:
             show_info(self.win, self.theme, 'Reparación terminada', 'El programa se reparó correctamente. Tus películas no se modificaron.')

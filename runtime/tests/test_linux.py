@@ -9,7 +9,9 @@ import http.server
 import io
 import json
 import os
+import random
 import re
+import shutil
 import struct
 import sys
 import tempfile
@@ -23,7 +25,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'linux'))
 
-from creador import art, core, errors, proton, steam, sync  # noqa: E402
+from creador import art, core, download, errors, proton, steam, sync  # noqa: E402
 from creador.errors import CpError  # noqa: E402
 from creador.iso import Iso  # noqa: E402
 
@@ -762,6 +764,121 @@ class IsoTests(unittest.TestCase):
             self.assertIn(b'HomeDirectory=sz:\r\n', read(core.registry_file(GID, t), 'rb'))
             out = art.make_art(GID, t)
             self.assertEqual(png_size(os.path.join(out, 'portrait.png')), (600, 900))
+
+
+class FakeIsoServer:
+    """Transporte falso para download.download_iso: sirve data (con Range) y anota los pedidos."""
+
+    def __init__(self, data, cut_after=0, cuts=0, status=0, no_range=False):
+        self.data, self.cut_after, self.cuts, self.status, self.no_range = data, cut_after, cuts, status, no_range
+        self.offsets = []
+
+    def __call__(self, url, offset, timeout):
+        self.offsets.append(offset)
+        if self.status:
+            return download.Response(self.status)
+        start = 0 if self.no_range else offset
+        body = self.data[start:]
+        if self.cuts > 0 and self.cut_after:
+            self.cuts -= 1
+            body = body[:self.cut_after]
+        return download.Response(206 if start else 200, io.BytesIO(body))
+
+
+class DownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        self.data = random.Random(7).randbytes(700000)
+        iso = core.game('3DMM')['iso']
+        self.old = dict(iso)
+        iso['size'], iso['sha1'] = len(self.data), hashlib.sha1(self.data).hexdigest()
+
+    def tearDown(self):
+        core.game('3DMM')['iso'].update(self.old)
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def files(self, d):
+        return os.listdir(d) if os.path.isdir(d) else []
+
+    def test_catalog_and_url(self):
+        self.assertRegex(self.old['sha1'], '^[0-9a-f]{40}$')
+        self.assertEqual(download.iso_url('3DMM'), 'https://archive.org/download/ms3dmm01e01/MS3DMM01E01.iso')
+        with mock.patch.dict(os.environ, {'CP3D_DOWNLOAD_URL': 'http://x/y'}):
+            self.assertEqual(download.iso_url('3DMM'), 'http://x/y/MS3DMM01E01.iso')
+
+    def test_downloads_and_verifies(self):
+        srv = FakeIsoServer(self.data)
+        p = download.download_iso('3DMM', self.t, transport=srv)
+        self.assertEqual(p, os.path.join(self.t, core.game('3DMM')['iso']['file']))
+        self.assertTrue(download.is_valid('3DMM', p))
+        self.assertEqual(self.files(self.t), [os.path.basename(p)])
+        download.download_iso('3DMM', self.t, transport=srv)
+        self.assertEqual(len(srv.offsets), 1, 'volvió a descargar un disco ya verificado')
+
+    def test_resumes_with_range(self):
+        srv = FakeIsoServer(self.data, cut_after=300000, cuts=2)
+        self.assertTrue(download.is_valid('3DMM', download.download_iso('3DMM', self.t, transport=srv)))
+        self.assertEqual(srv.offsets, [0, 300000, 600000])
+
+    def test_server_without_range_restarts(self):
+        srv = FakeIsoServer(self.data, cut_after=300000, cuts=1, no_range=True)
+        self.assertTrue(download.is_valid('3DMM', download.download_iso('3DMM', self.t, transport=srv)))
+
+    def test_corrupt_disc_is_removed(self):
+        bad = bytearray(self.data)
+        bad[1000] ^= 0xFF
+        with self.assertRaises(CpError) as cm:
+            download.download_iso('3DMM', self.t, transport=FakeIsoServer(bytes(bad)))
+        self.assertEqual(cm.exception.code, '3DM-DSC-002')
+        self.assertEqual(self.files(self.t), [])
+
+    def test_server_error_reports_dsc_001(self):
+        srv = FakeIsoServer(self.data, status=503)
+        with self.assertRaises(CpError) as cm:
+            download.download_iso('3DMM', self.t, transport=srv, retry_delay=0)
+        self.assertEqual(cm.exception.code, '3DM-DSC-001')
+        self.assertEqual(len(srv.offsets), download.settings()['retries'])
+
+    def test_cancel_removes_partial(self):
+        ev = threading.Event()
+        with self.assertRaises(errors.Cancelled):
+            download.download_iso('3DMM', self.t, lambda p, t: ev.set(), ev, transport=FakeIsoServer(self.data))
+        self.assertEqual(self.files(self.t), [])
+
+    def test_status_text_shows_speed_and_eta(self):
+        MB = 1 << 20
+        self.assertEqual(download.status_text(0 * MB, 331 * MB, None),
+                         'Descargando el disco: 0 MB de 331 MB — calculando el tiempo…')
+        self.assertEqual(download.status_text(100 * MB, 331 * MB, 2.5 * MB),
+                         'Descargando el disco: 100 MB de 331 MB — 2,5 MB/s — faltan unos 2 min')
+        self.assertEqual(download.status_text(100 * MB, 331 * MB, 10 * MB),
+                         'Descargando el disco: 100 MB de 331 MB — 10,0 MB/s — faltan menos de 1 min')
+        self.assertEqual(download.status_text(100 * MB, 331 * MB, 500 * 1024),
+                         'Descargando el disco: 100 MB de 331 MB — 500 KB/s — faltan unos 8 min')
+        self.assertEqual(download.status_text(100 * MB, 331 * MB, 20 * 1024),
+                         'Descargando el disco: 100 MB de 331 MB — 20 KB/s — faltan unas 3 h 18 min')
+
+    def test_required_bytes_with_download(self):
+        size = core.game('3DMM')['iso']['size']
+        self.assertEqual(core.required_bytes(['3DMM'], True), core.required_bytes(['3DMM']) + size)
+        self.assertEqual(core.required_bytes([], True), core.required_bytes([]))
+        self.assertEqual(download.total_bytes(), size)
+
+    def test_remove_only_inside_download_folder(self):
+        root = os.path.join(self.t, 'inst')
+        folder = download.download_folder(root)
+        os.makedirs(folder)
+        own, d = os.path.join(root, 'mio.iso'), os.path.join(folder, 'a.iso')
+        write(own, 'x')
+        write(d, 'x')
+        download.remove_downloaded(root, own)
+        download.remove_downloaded(root, d)
+        self.assertTrue(os.path.exists(own))
+        self.assertFalse(os.path.exists(folder))
+
+    def test_error_messages_exist(self):
+        for code in ('3DM-DSC-001', '3DM-DSC-002'):
+            self.assertIn(code, errors.strings()['errors'])
 
 
 if __name__ == '__main__':

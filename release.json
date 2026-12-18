@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "game": "CreadorPeliculasRuntime",
+  "platforms": ["windows", "linux"],
+  "package": "zip",
+  "targets": {
+    "drive": {
+      "enabled": true,
+      "mode": "subfolder",
+      "subfolder": "Juegos/CreadorPeliculasRuntime",
+      "keep_versions": 1,
+      "assets": ["zip", "checksums"]
+    }
+  }
+}

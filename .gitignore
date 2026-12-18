@@ -20,3 +20,6 @@ desktop.ini
 .idea/
 *.swp
 *~
+
+# Rutas de publicación de cada equipo (Google Drive / rclone)
+release.local.json

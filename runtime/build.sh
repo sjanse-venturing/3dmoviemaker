@@ -1,10 +1,11 @@
 #!/bin/sh
 # Empaqueta Creador de Películas 3D Runtime desde Linux / Steam Deck (equivalente a build.ps1).
 #
-# Uso:  runtime/build.sh [--native] [--skip-tests] [--version X.Y.Z]
+# Uso:  runtime/build.sh [--native] [--skip-tests] [--skip-publish] [--version X.Y.Z]
 #
 #   --native      recompila los componentes nativos con native/build.sh (Zig); si no, usa native/bin
 #   --skip-tests  no ejecuta las pruebas de Python
+#   --skip-publish  no publica en Google Drive (publish.py, según release.json y release.local.json)
 #   --version     versión del paquete (por defecto, la del archivo VERSION)
 #
 # Genera dist/CreadorPeliculasRuntime-<versión>.zip, el mismo paquete que build.ps1
@@ -14,10 +15,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 version=$(tr -d '[:space:]' < "$here/VERSION")
 native=0
 tests=1
+publish=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --native) native=1 ;;
     --skip-tests) tests=0 ;;
+    --skip-publish) publish=0 ;;
     --version) version=$2; shift ;;
     *) echo "Opción desconocida: $1" >&2; exit 2 ;;
   esac
@@ -65,3 +68,7 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
                 z.writestr(info, fh.read())
 print('Listo: %s (%.1f MB)' % (out, os.path.getsize(out) / 1e6))
 PY
+
+if [ $publish = 1 ]; then
+  python3 -I "$here/publish.py" --version "$version"
+fi

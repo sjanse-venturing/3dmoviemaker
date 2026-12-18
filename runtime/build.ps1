@@ -2,18 +2,19 @@
   Empaqueta Creador de Películas 3D Runtime para distribuir.
 
   Uso:
-    powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 [-SkipNative] [-SkipTests] [-IsoFolder <carpeta>]
+    powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 [-SkipNative] [-SkipTests] [-SkipPublish] [-IsoFolder <carpeta>]
 
   Pasos: compila los componentes nativos (MSVC x86), normaliza la codificación de
   los scripts (UTF-8 con BOM para Windows PowerShell 5.1), verifica la sintaxis,
-  ejecuta las pruebas y genera dist\CreadorPeliculasRuntime-<versión>.zip.
+  ejecuta las pruebas, genera dist\CreadorPeliculasRuntime-<versión>.zip y lo publica
+  en Google Drive con publish.ps1 (según release.json y release.local.json).
 
   El mismo ZIP sirve para Windows (CreadorPeliculas.cmd) y para Linux / Steam Deck
   (creador.sh + linux\): las rutas usan '/' y las entradas llevan permisos de
   Unix (creador.sh ejecutable). Desde Linux, build.sh arma el mismo paquete.
   La versión por defecto sale del archivo VERSION.
 #>
-param([switch]$SkipNative, [switch]$SkipTests, [string]$IsoFolder, [string]$Version)
+param([switch]$SkipNative, [switch]$SkipTests, [switch]$SkipPublish, [string]$IsoFolder, [string]$Version)
 
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -123,3 +124,5 @@ try {
     if (-not $sh -or (($sh.ExternalAttributes -shr 16) -band 0xFFFF) -ne 0x81ED) { throw 'creador.sh no quedó ejecutable en el ZIP.' }
 } finally { $archive.Dispose() }
 Step ("Listo: {0} ({1:N1} MB, {2} archivos)" -f $zip, ((Get-Item $zip).Length / 1MB), $files.Count)
+
+if (-not $SkipPublish) { & (Join-Path $here 'publish.ps1') -Version $Version }
